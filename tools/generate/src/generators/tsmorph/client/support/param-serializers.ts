@@ -1,217 +1,242 @@
 /**
+ * Detects whether a value is a plain key-value dictionary (OpenAPI object schema)
+ * rather than a class instance, Date, RegExp, or primitive.
+ */
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+	if (typeof v !== 'object' || v === null)
+		return false;
+	const proto = Object.getPrototypeOf(v);
+	return proto === null || proto === Object.prototype;
+}
+
+/**
+ * Converts any scalar value (including Date, BigInt, and value objects)
+ * into its canonical OpenAPI string representation.
+ */
+function toScalarString(value: unknown): string | undefined {
+	if (value === undefined)
+		return undefined;
+	if (value === null)
+		return '';
+	if (value instanceof Date) {
+		if (isNaN(value.getTime()))
+			return '';
+		return value.toISOString();
+	}
+	if (typeof value === 'object') {
+		const obj = value as any;
+		if (typeof obj.toISOString === 'function')
+			return obj.toISOString();
+		if (typeof obj.toJSON === 'function')
+			return String(obj.toJSON());
+	}
+	return String(value);
+}
+
+/**
+ * Encodes a scalar value safely for URL queries or path segments.
+ */
+function encodeScalar(value: unknown): string {
+	const s = toScalarString(value);
+	return s !== undefined ? encodeURIComponent(s) : '';
+}
+
+/**
  * In the absence of a dependent library, these keyed functions allows us to quickly serialize parameters (client side) based on OpenAPI style / explode attributes.
  * <p>
  * Assume a param named 'color' has one of the following values:<br/>
- * 	primitive -> true<br/>
- * 	array -> ["blue","black","brown"]<br/>
- * 	object -> { "R": 100, "G": 200, "B": 150 }<br/>
+ *  primitive -> true<br/>
+ *  array -> ["blue","black","brown"]<br/>
+ *  object -> { "R": 100, "G": 200, "B": 150 }<br/>
  * </p>
  * Remember that the usage of 'name' as a prefix depends somewhat on 'in' (query vs cookie vs path, etc.).
  * Callers of these routines should pass undefined for 'name' if the context does not call for the name prefix
  */
 export const ParamSerializers = Object.freeze({
-	// matrix (can only be in path and never has a name)
-	// ;       ;true          ;blue,black,brown                   ;R,100,G,200,B,150
-	m: (value: any) => encodeURIComponent((() => {
-		if (Array.isArray(value))
-			return `;${value.join(',')}`;
-		if (typeof value === 'object' && value)
-			return Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? ',' : ''}${v},${value[v]}`;
-				return p;
-			}, `;`);
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `;`;
-		return `;${String(value)}`;
-	})()),
-	// matrix-explode (can only be in path and never has a name)
-	// ;       ;true          ;blue;black;brown                   ;R=100;G=200;B=150
-	me: (value: any) => encodeURIComponent((() => {
-		if (Array.isArray(value))
-			return `;${value.join(`;`)}`;
-		if (typeof value === 'object' && value)
-			return Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? ';' : ''}${v}=${value[v]}`;
-				return p;
-			}, ';');
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `;`;
-		return `;${String(value)}`;
-	})()),
-	// label (can only be in path and never has a name)
-	// .       .true          .blue.black.brown                   .R.100.G.200.B.150
-	l: (value: any) => encodeURIComponent((() => {
-		if (Array.isArray(value))
-			return `.${value.join('.')}`;
-		if (typeof value === 'object' && value)
-			return Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '.' : ''}${v}.${value[v]}`;
-				return p;
-			}, '.');
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return '.';
-		return `.${String(value)}`;
-	})()),
-	// label-explode (can only be in path and never has a name)
-	// .       .true          .blue.black.brown                   .R=100.G=200.B=150
-	le: (value: any) => encodeURIComponent((() => {
-		if (Array.isArray(value))
-			return `.${value.join('.')}`;
-		if (typeof value === 'object' && value)
-			return Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '.' : ''}${v}=${value[v]}`;
-				return p;
-			}, '.');
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return '.';
-		return `.${String(value)}`;
-	})()),
-	// form (can only be in queries and cookies and always has a name)
-	// color=  color=true     color=blue,black,brown              color=R,100,G,200,B,150
-	f: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${encodeURIComponent(value.join(','))}`;
-		if (typeof value === 'object' && value) {
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? ',' : ''}${v},${value[v]}`;
-				return p;
-			}, ''));
+	// form (style: form, explode: false) -> query & cookie
+	// color=blue,black,brown | color=R,100,G,200
+	f: (value: any, name: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `${name}=${value.map(encodeScalar).join(',')}`;
 		}
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			const pairs = keys.map(k => `${encodeURIComponent(k)},${encodeScalar(value[k])}`).join(',');
+			return `${name}=${pairs}`;
+		}
+		return `${name}=${encodeScalar(value)}`;
 	},
-	// form-explode (can only be in queries and cookies and always has a name, but "expands" arrays and "spreads" objects)
-	// color=  color=true     color=blue&color=black&color=brown  R=100&G=200&B=150
-	fe: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${value.map(v => encodeURIComponent(v)).join(`&${name}=`)}`;
-		if (typeof value === 'object' && value)
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '&' : ''}${v}=${value[v]}`;
-				return p;
-			}, ''));
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// form-explode (style: form, explode: true) -> query & cookie
+	// color=blue&color=black | R=100&G=200
+	fe: (value: any, name: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return value.map(v => `${name}=${encodeScalar(v)}`).join('&');
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return keys.map(k => `${encodeURIComponent(k)}=${encodeScalar(value[k])}`).join('&');
+		}
+		return `${name}=${encodeScalar(value)}`;
 	},
-	// simple (can only be in path and header). It never has a name AND can never be empty. If in path, you must encode, if in header you need not.
-	// n/a     true           blue,black,brown                    R,100,G,200,B,150
-	s: (value: any, encode: boolean) => {
-		const retVal = (() => {
-			if (Array.isArray(value)) {
-				if (value.length === 0)
-					return undefined;
-				return `${value.join(',')}`;
-			}
-			if (typeof value === 'object' && value)
-				return Object.keys(value).reduce((p, v, i) => {
-					if (!p)
-						p = '';
-					p += `${i > 0 ? ',' : ''}${v},${value[v]}`;
-					return p;
-				}, undefined as undefined | string);
-			if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-				return undefined;
-			return `${String(value)}`;
-		})();
-		if (encode)
-			return encodeURIComponent(retVal!);
-		return retVal;
+
+	// simple (style: simple, explode: false) -> path & header
+	s: (value: any, encode: boolean): string | undefined => {
+		if (value === undefined)
+			return undefined;
+		const enc = encode ? encodeURIComponent : (s: string) => s;
+		if (Array.isArray(value)) {
+			if (value.length === 0) return undefined;
+			return value.map(v => enc(toScalarString(v) ?? '')).join(',');
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return undefined;
+			return keys.map(k => `${enc(k)},${enc(toScalarString(value[k]) ?? '')}`).join(',');
+		}
+		const scalar = toScalarString(value);
+		return scalar !== undefined ? enc(scalar) : undefined;
 	},
-	// simple-explode (can only be in path and header). It never has a name AND can never be empty. If in path, you must encode, if in header you need not.
-	// n/a     true           blue,black,brown                    R=100,G=200,B=150
-	se: (value: any, encode: boolean) => {
-		const retVal = (() => {
-			if (Array.isArray(value)) {
-				if (value.length == 0)
-					return undefined;
-				return `${value.join(',')}`;
-			}
-			if (typeof value === 'object' && value)
-				return Object.keys(value).reduce((p, v, i) => {
-					if (!p)
-						p = '';
-					p += `${i > 0 ? ',' : ''}${v}=${value[v]}`;
-					return p;
-				}, undefined as undefined | string);
-			if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-				return undefined;
-			return `${String(value)}`;
-		})();
-		if (encode)
-			return encodeURIComponent(retVal!);
-		return retVal;
+
+	// simple-explode (style: simple, explode: true) -> path & header
+	se: (value: any, encode: boolean): string | undefined => {
+		if (value === undefined)
+			return undefined;
+		const enc = encode ? encodeURIComponent : (s: string) => s;
+		if (Array.isArray(value)) {
+			if (value.length === 0) return undefined;
+			return value.map(v => enc(toScalarString(v) ?? '')).join(',');
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return undefined;
+			return keys.map(k => `${enc(k)}=${enc(toScalarString(value[k]) ?? '')}`).join(',');
+		}
+		const scalar = toScalarString(value);
+		return scalar !== undefined ? enc(scalar) : undefined;
 	},
-	// space-delimited (can only be in query and always has a name) and despite the spec, empty and primitive are reasonable.
-	// n/a     n/a            blue%20black%20brown                R%20100%20G%20200%20B%20150
-	sd: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${encodeURIComponent(value.join(' '))}`;
-		if (typeof value === 'object' && value)
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? ' ' : ''}${v} ${value[v]}`;
-				return p;
-			}, ''));
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// matrix (style: matrix, explode: false) -> path
+	// Note: leading ';' must be literal, not URL-encoded
+	m: (value: any, name?: string): string => {
+		if (value === undefined)
+			return '';
+		const prefix = name ? `${encodeURIComponent(name)}=` : '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `;${prefix}${value.map(encodeScalar).join(',')}`;
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return `;${keys.map(k => `${encodeURIComponent(k)},${encodeScalar(value[k])}`).join(',')}`;
+		}
+		return `;${prefix}${encodeScalar(value)}`;
 	},
-	// space-delimited-explode (can only be in query and always has a name) (this is in the 3.0 spec, but not the 3.1) and despite the spec, empty, primitive, and object are reasonable.
-	// n/a     n/a            color=blue&color=black&color=brown  n/a
-	sde: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${value.map(v => encodeURIComponent(v)).join(`&${name}=`)}`;
-		if (typeof value === 'object' && value)
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? ' ' : ''}${v} ${value[v]}`;
-				return p;
-			}, ''));
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// matrix-explode (style: matrix, explode: true) -> path
+	me: (value: any, name?: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			const n = name ? encodeURIComponent(name) : '';
+			return ';' + value.map(v => `${n}=${encodeScalar(v)}`).join(';');
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return ';' + keys.map(k => `${encodeURIComponent(k)}=${encodeScalar(value[k])}`).join(';');
+		}
+		const prefix = name ? `${encodeURIComponent(name)}=` : '';
+		return `;${prefix}${encodeScalar(value)}`;
 	},
-	// pipe-delimited (can only be in query and always has a name) and despite the spec, empty and primitive are reasonable.
-	// n/a     n/a            blue|black|brown                    R|100|G|200|B|150
-	pd: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${encodeURIComponent(value.join('|'))}`;
-		if (typeof value === 'object' && value)
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '|' : ''}${v}|${value[v]}`;
-				return p;
-			}, ''));
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// label (style: label, explode: false) -> path
+	l: (value: any): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `.${value.map(encodeScalar).join('.')}`;
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return `.${keys.map(k => `${encodeURIComponent(k)}.${encodeScalar(value[k])}`).join('.')}`;
+		}
+		return `.${encodeScalar(value)}`;
 	},
-	// pipe-delimited-explode (can only be in query and always has a name) (this is in the 3.0 spec, but not the 3.1) and despite the spec, empty, primitive, and object are reasonable.
-	// n/a     n/a            color=blue&color=black&color=brown  n/a
-	pde: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${value.map(v => encodeURIComponent(v)).join(`&${name}=`)}`;
-		if (typeof value === 'object' && value)
-			return `${name}=` + encodeURIComponent(Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '|' : ''}${v}|${value[v]}`;
-				return p;
-			}, ''));
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// label-explode (style: label, explode: true) -> path
+	le: (value: any): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `.${value.map(encodeScalar).join('.')}`;
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return `.${keys.map(k => `${encodeURIComponent(k)}=${encodeScalar(value[k])}`).join('.')}`;
+		}
+		return `.${encodeScalar(value)}`;
 	},
-	// deep-object (can only be in query and always has a name) and despite the spec, empty, primitive, and array are reasonable.
-	// n/a     n/a            n/a                                 color[R]=100&color[G]=200&color[B]=150
-	do: (value: any, name: string) => {
-		if (Array.isArray(value))
-			return `${name}=${value.map(v => encodeURIComponent(v)).join(`&${name}=`)}`;
-		if (typeof value === 'object' && value)
-			return Object.keys(value).reduce((p, v, i) => {
-				p += `${i > 0 ? '&' : ''}${name}[${v}]=${encodeURIComponent(value[v])}`;
-				return p;
-			}, '');
-		if (typeof value === 'undefined' || value === null || (typeof value === 'string' && (!value)))
-			return `${name}=`;
-		return `${name}=${encodeURIComponent(String(value))}`;
+
+	// space-delimited (style: spaceDelimited, explode: false) -> query
+	sd: (value: any, name: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `${name}=${value.map(encodeScalar).join('%20')}`;
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return `${name}=${keys.map(k => `${encodeURIComponent(k)}%20${encodeScalar(value[k])}`).join('%20')}`;
+		}
+		return `${name}=${encodeScalar(value)}`;
+	},
+
+	// pipe-delimited (style: pipeDelimited, explode: false) -> query
+	pd: (value: any, name: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return `${name}=${value.map(encodeScalar).join('|')}`;
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return `${name}=${keys.map(k => `${encodeURIComponent(k)}|${encodeScalar(value[k])}`).join('|')}`;
+		}
+		return `${name}=${encodeScalar(value)}`;
+	},
+
+	// deep-object (style: deepObject, explode: true) -> query
+	do: (value: any, name: string): string => {
+		if (value === undefined)
+			return '';
+		if (Array.isArray(value)) {
+			if (value.length === 0) return '';
+			return value.map(v => `${name}=${encodeScalar(v)}`).join('&');
+		}
+		if (isPlainObject(value)) {
+			const keys = Object.keys(value);
+			if (keys.length === 0) return '';
+			return keys.map(k => `${name}[${encodeURIComponent(k)}]=${encodeScalar(value[k])}`).join('&');
+		}
+		return `${name}=${encodeScalar(value)}`;
 	}
 });
-

@@ -8,8 +8,16 @@ declare module './http-client' {
 	}
 }
 
+export interface FetchHttpClientOptions {
+	/**
+	 * Extra members of RequestInit (for example undici's `dispatcher`) applied to every request.
+	 * What the client computes for a call (method, headers, body, signal) wins over these.
+	 */
+	defaults?: RequestInit & Record<string, unknown>;
+}
+
 class FetchHttpClient implements HttpClient {
-	constructor() {
+	constructor(protected readonly clientOpts: FetchHttpClientOptions = {}) {
 	}
 
 	head(url: string, opts?: HttpOptions): Promise<HttpResponse<void>> {
@@ -56,7 +64,7 @@ class FetchHttpClient implements HttpClient {
 			options.credentials = opts?.credentials as any;
 		if (opts?.timeout)
 			options.signal = AbortSignal.timeout(opts.timeout);
-		return fetch(url, options);
+		return fetch(url, {...this.clientOpts.defaults, ...options});
 	}
 
 	protected async processResponse<T>(rsp: Response) {
@@ -138,6 +146,6 @@ class FetchHttpClient implements HttpClient {
 /**
  * Factory for actually constructing @see FetchHttpClient
  */
-export function makeFetchHttpClient(): FetchHttpClient {
-	return new FetchHttpClient();
+export function makeFetchHttpClient(opts?: FetchHttpClientOptions): FetchHttpClient {
+	return new FetchHttpClient(opts);
 }
