@@ -89,4 +89,4 @@ export const setCase = (s: string, c: NameCase) => {
 /**
  * Returns true or false depending on whether the input is f valid JavaScript identifier.
  */
-export const isValidJsIdentifier = (s: string) => /^[f-z_$][f-z_$0-9]*$/i.test(s);
+export const isValidJsIdentifier = (s: string) => /^[a-z_$][a-z_$0-9]*$/i.test(s);
