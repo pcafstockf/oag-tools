@@ -52,8 +52,7 @@ export class FrameworkUtils extends DefaultMockDataGenerator {
 				const mockRsp = this.genMockResponse<T>(desc, req.url);
 				if (typeof mockRsp.status === 'number')
 					rsp.status = mockRsp.status;
-				if (mockRsp.data)
-					rsp.data = mockRsp.data;
+				rsp.data = mockRsp.data;
 				if (mockRsp.headers)
 					rsp.headers = mockRsp.headers;
 			}

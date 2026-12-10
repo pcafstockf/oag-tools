@@ -20,7 +20,7 @@ export interface MockedResponse<T> {
  */
 export interface MockResponseDescription extends Omit<OpenAPIV3_1.MediaTypeObject, 'schema'> {
 	status?: number;
-	schema?: OpenAPIV3_1.SchemaObject | ({ type: string; [key: string | number]: any });
+	schema?: OpenAPIV3_1.SchemaObject | ({ type: string; [key: string | number]: any; });
 }
 
 /**
@@ -30,7 +30,7 @@ export interface MockDataGenerator {
 	/**
 	 * Generates a json object conforming to the supplied jsons schema, and then optionally deep merges overridable properties.
 	 */
-	genMockData<T>(schema: { type: string | string[]; [key: string | number]: any }, overrides?: DeepPartial<T>): T;
+	genMockData<T>(schema: { type: string | string[]; [key: string | number]: any; }, overrides?: DeepPartial<T>): T;
 
 	/**
 	 * Uses a static @see MockResponseDescription to produce a dynamic @see MockedResponse.
@@ -45,13 +45,13 @@ export interface MockDataGenerator {
  * Can also be configured to prefer (or ignore) examples described in an OpenApi MediaTypeObject, over dynamically generating mock data.
  */
 export class DefaultMockDataGenerator implements MockDataGenerator {
-	constructor(protected mockGenFn?: (s: { type: string | string[] }) => any, protected preferExamples?: boolean) {
+	constructor(protected mockGenFn?: (s: { type: string | string[]; }) => any, protected preferExamples?: boolean) {
 	}
 
 	/**
 	 * @inheritDoc
 	 */
-	genMockData<T>(schema: { type: string | string[] }, overrides?: DeepPartial<T>): T {
+	genMockData<T>(schema: { type: string | string[]; }, overrides?: DeepPartial<T>): T {
 		let retVal: T = undefined as T;
 		if (typeof this.mockGenFn === 'function') {
 			retVal = this.mockGenFn(schema) as T;
@@ -68,7 +68,7 @@ export class DefaultMockDataGenerator implements MockDataGenerator {
 		let data: T = undefined as T;
 		// if operation has an example, return its value
 		if (this.preferExamples) {
-			if (mt.example)
+			if (typeof mt.example !== 'undefined')
 				data = mt.example;
 			// pick the first example from examples
 			else if (mt.examples) {
@@ -78,7 +78,7 @@ export class DefaultMockDataGenerator implements MockDataGenerator {
 			}
 		}
 		// Use the configured schema mocker.
-		if (mt.schema && (!data))
+		if (mt.schema && typeof data === 'undefined')
 			data = this.genMockData(mt.schema as any);
 		return {
 			status: mt.status,
@@ -97,12 +97,8 @@ export class DefaultMockDataGenerator implements MockDataGenerator {
 export function findDefaultStatusCodeMatch(obj: OpenAPIV3_1.ResponsesObject, mimeFilter?: (t: string) => boolean): MockResponseDescription | undefined {
 	if (!mimeFilter)
 		mimeFilter = (t) => t === 'application/json';
-	const getMT = (rsp: OpenAPIV3_1.ResponseObject | undefined) => {
-		if (!rsp)
-			return undefined;
-		const mts = Object.keys(rsp.content ?? {}).map(k => k.toLowerCase());
-		return rsp.content?.[mts.find(mimeFilter)!];
-	};
+	const getMT = (rsp: OpenAPIV3_1.ResponseObject | undefined) =>
+		Object.entries(rsp?.content ?? {}).find(([type]) => mimeFilter(type.toLowerCase()))?.[1];
 	let mt: OpenAPIV3_1.MediaTypeObject | undefined = undefined;
 
 	// 1. check for a 20X response
