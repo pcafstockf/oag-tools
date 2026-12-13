@@ -129,6 +129,93 @@
 						"type": "string"
 					}
 				}
+			},
+			"NotOnObject": {
+				"type": "object",
+				"description": "Regression: an object with properties plus `not` (and if/then, which are ignored). `not` used to replace the record model with `any`, which then crashed in addProperty.",
+				"required": [
+					"provider"
+				],
+				"properties": {
+					"provider": {
+						"type": "string"
+					},
+					"redirectUrl": {
+						"type": "string"
+					},
+					"redirectOnSuccess": {
+						"type": "boolean"
+					},
+					"tokenDelivery": {
+						"type": "string",
+						"enum": [
+							"bearer",
+							"cookie"
+						]
+					}
+				},
+				"additionalProperties": false,
+				"not": {
+					"required": [
+						"tokenDelivery",
+						"redirectOnSuccess"
+					],
+					"properties": {
+						"tokenDelivery": {
+							"const": "bearer"
+						},
+						"redirectOnSuccess": {
+							"const": true
+						}
+					}
+				},
+				"if": {
+					"required": [
+						"redirectOnSuccess"
+					],
+					"properties": {
+						"redirectOnSuccess": {
+							"const": true
+						}
+					}
+				},
+				"then": {
+					"required": [
+						"redirectUrl"
+					],
+					"properties": {
+						"redirectUrl": {
+							"minLength": 1
+						}
+					}
+				}
+			},
+			"NotOnArray": {
+				"type": "array",
+				"description": "Regression: an array with items plus `not` (used to crash in setItems).",
+				"items": {
+					"$ref": "#/components/schemas/Channel"
+				},
+				"not": {
+					"maxItems": 0
+				}
+			},
+			"NotOnUnion": {
+				"description": "Regression: a oneOf union plus `not` (used to be silently widened to a union including `any`).",
+				"oneOf": [
+					{
+						"$ref": "#/components/schemas/NameAge"
+					},
+					{
+						"$ref": "#/components/schemas/Origin"
+					}
+				],
+				"not": {
+					"required": [
+						"age",
+						"country"
+					]
+				}
 			}
 		}
 	}

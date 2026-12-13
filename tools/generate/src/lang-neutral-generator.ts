@@ -313,9 +313,8 @@ export class LangNeutralGenerator extends OpenAPIV3_1Visitor {
 							}
 							break;
 					}
-					// No supported language can handle not, so it is effectively 'any'
-					if ((!key) && (schema.not))
-						key = 'any';
+					// 'not' is deliberately ignored: no supported language can express negation, so the schema is modeled from its other keywords.
+					// (A schema with nothing but 'not' already becomes 'any' via the default case above.)
 					if (key) {
 						model = this.container.get(CodeGenCommonModelsToken)(key as CommonModelTypes) as BaseSchemaModel;
 						if (asUnion) {

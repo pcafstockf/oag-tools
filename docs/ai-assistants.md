@@ -17,7 +17,7 @@ npm run generator:dev -- -v -c <fixture-config.json5>
 - `-v` increases verbosity
 - `-p key=value` passes property overrides
 
-Fixtures in `fixtures/` are real-world project configs used as test inputs. They are NOT part of the tool itself.
+Fixtures in `fixtures/` are config files used as test inputs: mostly small synthetic feature-coverage configs, plus a few project-specific ones. See `fixtures/ReadMe.md` for what each exercises. They are NOT part of the tool itself.
 
 ## Two-Pass Architecture
 
@@ -39,9 +39,9 @@ The lang-neutral model is an intermediate representation of data types, APIs, an
 
 - **`seenSchema` + `CodeGenAst`**: Deduplication and bidirectional schema-to-model linkage. Never bypass. Without it, circular refs cause infinite recursion and models get duplicated.
 - **`#genState` memoization**: Promise-level reentrancy guard on `MixTsmorphModel.generate()`. Ensures parallel model generation doesn't call `generateModel()` twice for the same model.
-- **Interface vs type alias**: Determined in `createIntf()` (tsmorph-model.ts) by presence of unions, fake (non-exported) models, or anonymous extends. Named-only extends with no unions produce an interface; anything else produces a type alias.
+- **Interface vs type alias**: Decided in `createIntf()` (tsmorph-model.ts), not by the model kind alone. Read it rather than assuming.
 - **Same-named allOf members**: `swagger-parser.dereference()` can produce allOf members with the same identifier as the parent. `processSchemaJoins` absorbs these (transfers their unions and extends) rather than creating self-referential extends.
-- **`bindAst()`**: Only defines `$ast` if not already present (non-destructive). Safe to call multiple times on the same object.
+- **Two similarly named links, don't conflate them**: the `CodeGenAst` symbol connects an OpenAPI schema object to its lang-neutral model, while `$ast` (attached to ts-morph nodes by `bindAst()`) connects a ts-morph node back to its model.
 - **`CodeGenCommonModelsToken`**: A factory FUNCTION, not a model. Must be called: `container.get(CodeGenCommonModelsToken)('string')`. Returns a model instance.
 - **Import paths**: Not everything is re-exported through index files.
   - `oag-shared/lang-neutral` — index: public API (Model, Api, Parameter)
@@ -53,14 +53,11 @@ The lang-neutral model is an intermediate representation of data types, APIs, an
 
 Understanding `visitSchema()` in `lang-neutral-generator.ts` prevents the most common debugging dead ends.
 
-**Schema type inference chain** — When `schema.type` is missing, the code infers it in this order:
-1. Has `items` → `'array'`
-2. Has `properties`, `additionalProperties`, or `discriminator` → `'object'`
-3. Has `enum` → infer from `typeof enum[0]` (string, number, boolean)
-4. Has `allOf` → always creates a record model
-5. None of the above → falls through to `'any'` or other handling
+**Missing `type`** — Specs frequently omit `type`, so `visitSchema()` infers one. Its code is the authority on the rules; don't assume them from memory.
 
-**Synthetic schema pattern** — `model.init()` receives the schema object, and models read properties like `type` directly from it. When `visitSchema` infers a type not present in the original schema (e.g. enum-only schemas have no `type` field), it must pass a synthetic schema: `{...schema, type: inferredType}`. Otherwise the model sees `undefined` for `type` and defaults incorrectly (e.g. `BasePrimitiveModel.jsdType` falls through to `'object'`). This same pattern applies to multi-type union members — each must get `{...schema, type: singleType}`, not the full multi-type array.
+**Synthetic schema pattern** — `model.init()` receives the schema object, and models read properties like `type` directly from it. When `visitSchema` infers a type not present in the original schema (e.g. enum-only schemas have no `type` field), it must
+pass a shallow copy of the schema with `type` set. Otherwise the model sees `undefined` for `type` and defaults incorrectly (e.g. `BasePrimitiveModel.jsdType` falls through to `'object'`). The same applies to multi-type union members — each gets a copy
+carrying its own single type, not the full multi-type array.
 
 **`addUnion()` exists on BOTH `BaseRecordModel` and `BaseUnionModel`** — This is intentional. Complex schemas can have both `allOf` (record) and `oneOf`/`anyOf` (union) simultaneously. The model starts as a record (for allOf), then unions are added to it via `addUnion()`.
 
